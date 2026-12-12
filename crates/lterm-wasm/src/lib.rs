@@ -3,9 +3,9 @@
 
 use lterm::Terminal;
 
-const MAX_COLS: usize = 80;
-const MAX_ROWS: usize = 24;
-const MAX_SCROLLBACK: usize = 512;
+const MAX_COLS: usize = 132;
+const MAX_ROWS: usize = 43;
+const MAX_SCROLLBACK: usize = 256;
 const SCALE: usize = 2;
 const MAX_FB_W: usize = MAX_COLS * 6 * SCALE;
 const MAX_FB_H: usize = MAX_ROWS * 10 * SCALE;

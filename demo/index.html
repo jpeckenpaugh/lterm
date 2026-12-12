@@ -56,10 +56,15 @@
     <button data-cmd="dmesg">dmesg</button>
     <button data-cmd="clear">Clear</button>
     <select id="size-select" aria-label="Terminal size">
+      <option value="40x12">40×12</option>
+      <option value="60x20">60×20</option>
       <option value="80x24" selected>80×24</option>
       <option value="100x30">100×30</option>
       <option value="132x43">132×43</option>
     </select>
+    <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;">
+      <input type="checkbox" id="fit-toggle" /> Fit
+    </label>
     <select id="scrollback-select" aria-label="Scrollback limit">
       <option value="512" selected>512 lines</option>
       <option value="1024">1024 lines</option>
@@ -179,12 +184,36 @@
       });
     });
 
-    document.getElementById("size-select").addEventListener("change", (e) => {
+    const sizeSelect = document.getElementById("size-select");
+    const fitToggle = document.getElementById("fit-toggle");
+
+    function applyFit() {
+      if (fitToggle.checked) {
+        const maxW = Math.max(200, window.innerWidth - 32);
+        const maxH = Math.max(120, window.innerHeight - 96);
+        const scale = Math.min(maxW / canvas.width, maxH / canvas.height);
+        canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
+        canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
+      } else {
+        canvas.style.width = "";
+        canvas.style.height = "";
+      }
+    }
+
+    sizeSelect.addEventListener("change", (e) => {
       const [c, r] = e.target.value.split("x").map(Number);
       handleCommand(`resize ${c} ${r}`);
       term.flushFrame();
+      applyFit();
       canvas.focus();
     });
+
+    fitToggle.addEventListener("change", () => {
+      applyFit();
+      canvas.focus();
+    });
+
+    window.addEventListener("resize", applyFit);
 
     document.getElementById("scrollback-select").addEventListener("change", (e) => {
       term.setScrollbackLimit(Number(e.target.value));

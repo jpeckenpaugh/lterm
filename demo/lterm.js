@@ -24,6 +24,20 @@ export class Lterm {
     this.selStart = null;
     this.selEnd = null;
     this.blinkTimer = null;
+    this.liveRegion = this._createLiveRegion();
+  }
+
+  _createLiveRegion() {
+    this.canvas.setAttribute("role", "application");
+    this.canvas.setAttribute("aria-label", "Lodolite Terminal");
+    const el = document.createElement("div");
+    el.setAttribute("role", "log");
+    el.setAttribute("aria-live", "polite");
+    el.setAttribute("aria-atomic", "false");
+    el.style.cssText =
+      "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;";
+    this.canvas.parentNode?.insertBefore(el, this.canvas.nextSibling);
+    return el;
   }
 
   async init() {
@@ -63,12 +77,28 @@ export class Lterm {
     const bytes = typeof str === "string" ? this.encoder.encode(str) : str;
     new Uint8Array(this.mem.buffer, this.scratchPtr, bytes.length).set(bytes);
     this.wasm.tx_write(this.scratchPtr, bytes.length);
+
+    if (this.liveRegion) {
+      const text = (typeof str === "string" ? str : this.decoder.decode(bytes))
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+        .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "");
+      if (text.trim().length > 0) {
+        this.liveRegion.textContent = text;
+      }
+    }
   }
 
   resize(cols, rows) {
     this.wasm.resize(cols, rows);
     this._syncCanvasSize();
     this.flushFrame();
+  }
+
+  fitToViewport(maxCols = 80, maxRows = 24) {
+    const cols = Math.max(20, Math.min(maxCols, Math.floor((window.innerWidth - 32) / 12)));
+    const rows = Math.max(8, Math.min(maxRows, Math.floor((window.innerHeight - 96) / 20)));
+    this.resize(cols, rows);
+    return { cols, rows };
   }
 
   setScrollbackLimit(lines) {
