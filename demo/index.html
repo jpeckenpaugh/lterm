@@ -65,6 +65,9 @@
     <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;">
       <input type="checkbox" id="fit-toggle" /> Fit
     </label>
+    <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;">
+      <input type="checkbox" id="tts-toggle" /> Speak
+    </label>
     <select id="scrollback-select" aria-label="Scrollback limit">
       <option value="512" selected>512 lines</option>
       <option value="1024">1024 lines</option>
@@ -217,6 +220,11 @@
 
     document.getElementById("scrollback-select").addEventListener("change", (e) => {
       term.setScrollbackLimit(Number(e.target.value));
+      canvas.focus();
+    });
+
+    document.getElementById("tts-toggle").addEventListener("change", (e) => {
+      term.setTts(e.target.checked);
       canvas.focus();
     });
 

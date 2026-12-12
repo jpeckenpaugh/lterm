@@ -24,6 +24,7 @@ export class Lterm {
     this.selStart = null;
     this.selEnd = null;
     this.blinkTimer = null;
+    this.ttsEnabled = false;
     this.liveRegion = this._createLiveRegion();
   }
 
@@ -84,6 +85,10 @@ export class Lterm {
         .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "");
       if (text.trim().length > 0) {
         this.liveRegion.textContent = text;
+        if (this.ttsEnabled && "speechSynthesis" in window) {
+          const utter = new SpeechSynthesisUtterance(text);
+          window.speechSynthesis.speak(utter);
+        }
       }
     }
   }
@@ -104,6 +109,13 @@ export class Lterm {
   setScrollbackLimit(lines) {
     this.wasm.set_scrollback_limit(lines);
     this.flushFrame();
+  }
+
+  setTts(enabled) {
+    this.ttsEnabled = enabled;
+    if (!enabled && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
   }
 
   flushFrame() {
