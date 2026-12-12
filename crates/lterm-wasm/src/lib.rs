@@ -131,6 +131,20 @@ pub extern "C" fn scroll_to_bottom() {
 }
 
 #[no_mangle]
+pub extern "C" fn set_selection(c0: usize, r0: usize, c1: usize, r1: usize) {
+    unsafe {
+        TERM.set_selection(c0, r0, c1, r1);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clear_selection() {
+    unsafe {
+        TERM.clear_selection();
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn render() {
     unsafe {
         TERM.render_rgba8888(&mut FB, fb_width(), SCALE);

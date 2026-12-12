@@ -69,38 +69,23 @@
   <canvas id="screen" tabindex="0"></canvas>
   <div class="hint">Click the terminal and type. Built with #![no_std] Rust + ldlt-fiveseven + WASM rgba8888.</div>
 
-  <script>
-    const canvas = document.getElementById("screen");
-    const ctx = canvas.getContext("2d");
-    const encoder = new TextEncoder();
+  <script type="module">
+    import { Lterm } from "./lterm.js";
 
-    let wasm, mem, fbPtr, fbW, fbH, imageData, scratchPtr;
-    let lineBuf = "";
+    const canvas = document.getElementById("screen");
     let topTimer = null;
     let topTick = 0;
 
-    function writeTx(str) {
-      const bytes = encoder.encode(str);
-      new Uint8Array(mem.buffer, scratchPtr, bytes.length).set(bytes);
-      wasm.tx_write(scratchPtr, bytes.length);
-    }
-
-    function flushFrame() {
-      wasm.render();
-      const pixels = new Uint8ClampedArray(mem.buffer, fbPtr, fbW * fbH * 4);
-      imageData.data.set(pixels);
-      ctx.putImageData(imageData, 0, 0);
-      if (wasm.take_bel()) {
-        canvas.style.borderColor = "#f5ca6e";
-        setTimeout(() => (canvas.style.borderColor = "#2a2f3a"), 150);
-      }
-    }
+    const term = new Lterm(canvas, {
+      wasmUrl: "lterm_wasm.wasm",
+      onCommand: handleCommand,
+    });
 
     function renderTopFrame() {
       topTick++;
       const cpu = (12 + ((topTick * 7) % 35)).toFixed(1);
       const memUsed = 42 + (topTick % 5);
-      writeTx(
+      term.write(
         "\x1b[H\x1b[7m lterm top - up 00:04:12,  1 user,  load average: 0.14, 0.08, 0.02           \x1b[0m\r\n" +
         `Tasks:   4 total,   1 running,   3 sleeping\r\n` +
         `%Cpu(s): ${cpu} us,  1.2 sy,  0.0 ni, ${(98.8 - parseFloat(cpu)).toFixed(1)} id\r\n` +
@@ -111,15 +96,15 @@
         `   58 root      20   0    1980    640  S   0.3   0.5  kworker/0:1\r\n` +
         "\r\n\x1b[90mPress 'q' to exit alternate screen (?1049l)\x1b[0m"
       );
-      flushFrame();
+      term.flushFrame();
     }
 
     function handleCommand(cmd) {
       const trimmed = cmd.trim();
       if (trimmed === "help") {
-        writeTx("\r\nCommands: \x1b[1mhelp\x1b[0m, \x1b[1mcolors\x1b[0m, \x1b[1mutf8\x1b[0m, \x1b[1mtop\x1b[0m, \x1b[1mresize <c> <r>\x1b[0m, \x1b[1mdmesg\x1b[0m, \x1b[1mclear\x1b[0m\r\n");
+        term.write("\r\nCommands: \x1b[1mhelp\x1b[0m, \x1b[1mcolors\x1b[0m, \x1b[1mutf8\x1b[0m, \x1b[1mtop\x1b[0m, \x1b[1mresize <c> <r>\x1b[0m, \x1b[1mdmesg\x1b[0m, \x1b[1mclear\x1b[0m\r\n");
       } else if (trimmed === "clear") {
-        writeTx("\x1b[2J\x1b[H");
+        term.write("\x1b[2J\x1b[H");
       } else if (trimmed === "colors") {
         let out = "\r\n256-color palette (16..231):\r\n";
         for (let i = 16; i < 232; i++) {
@@ -130,252 +115,83 @@
         for (let x = 0; x < 64; x++) {
           const r = Math.round((x / 63) * 255);
           const g = Math.round(((63 - x) / 63) * 255);
-          const b = 180;
-          out += `\x1b[48;2;${r};${g};${b}m \x1b[0m`;
+          out += `\x1b[48;2;${r};${g};180m \x1b[0m`;
         }
-        out += "\r\n\x1b[5mBlinking SGR 5 text!\x1b[0m\r\n";
-        writeTx(out);
+        out += "\r\n\x1b[5mBlinking SGR 5 text!\x1b[0m  \x1b[3mItalic\x1b[0m  \x1b[9mStrike\x1b[0m\r\n";
+        term.write(out);
       } else if (trimmed.startsWith("resize ")) {
         const parts = trimmed.split(/\s+/);
         const c = parseInt(parts[1], 10);
         const r = parseInt(parts[2], 10);
         if (c > 0 && r > 0) {
-          wasm.resize(c, r);
-          fbW = wasm.fb_width();
-          fbH = wasm.fb_height();
-          canvas.width = fbW;
-          canvas.height = fbH;
-          imageData = ctx.createImageData(fbW, fbH);
-          writeTx(`\r\nResized to ${c}x${r}\r\n`);
+          term.resize(c, r);
+          term.write(`\r\nResized to ${c}x${r}\r\n`);
         } else {
-          writeTx("\r\nUsage: resize <cols> <rows> (max 132x43)\r\n");
+          term.write("\r\nUsage: resize <cols> <rows> (max 80x24 in WASM demo)\r\n");
         }
       } else if (trimmed === "utf8") {
-        writeTx(
+        term.write(
           "\r\n\x1b[36m┌──────────────────────────────┐\x1b[0m\r\n" +
           "\x1b[36m│\x1b[0m  Lodolite Terminal (\x1b[1;33mlterm\x1b[0m)   \x1b[36m│\x1b[0m\r\n" +
           "\x1b[36m│\x1b[0m  UTF-8 + ldlt-fiveseven ✓    \x1b[36m│\x1b[0m\r\n" +
           "\x1b[36m└──────────────────────────────┘\x1b[0m\r\n"
         );
       } else if (trimmed === "top") {
-        writeTx("\x1b[?1049h\x1b[?25l");
+        term.write("\x1b[?1049h\x1b[?25l");
         renderTopFrame();
         topTimer = setInterval(renderTopFrame, 500);
         return;
       } else if (trimmed === "dmesg") {
-        writeTx(
+        term.write(
           "\r\n[    0.000000] \x1b[32mBooting Linux on physical CPU 0x0\x1b[0m\r\n" +
           "[    0.000000] Machine model: ARM-Versatile Express\r\n" +
           "[    0.142857] \x1b[36mttyAMA0\x1b[0m at MMIO 0x10009000 (irq = 37) is a PL011\r\n" +
           "[    0.250000] \x1b[1;33mlterm\x1b[0m: #![no_std] VT100/ANSI console attached\r\n"
         );
       } else if (trimmed.length > 0) {
-        writeTx(`\r\n\x1b[31mlterm\x1b[0m: command not found: ${trimmed}\r\n`);
+        term.write(`\r\n\x1b[31mlterm\x1b[0m: command not found: ${trimmed}\r\n`);
       } else {
-        writeTx("\r\n");
+        term.write("\r\n");
       }
-      writeTx("\x1b[1;32mlterm\x1b[0m:\x1b[1;34m~\x1b[0m$ ");
+      term.write("\x1b[1;32mlterm\x1b[0m:\x1b[1;34m~\x1b[0m$ ");
     }
 
-    async function main() {
-      const resp = await fetch("lterm_wasm.wasm");
-      const { instance } = await WebAssembly.instantiateStreaming(resp, {});
-      wasm = instance.exports;
-      mem = wasm.memory;
-
-      // Reserve 1 page (64 KiB) at the end of memory for JS->WASM string transfers.
-      const oldPages = mem.grow(1);
-      scratchPtr = oldPages * 65536;
-
-      wasm.init();
-      fbPtr = wasm.fb_ptr();
-      fbW = wasm.fb_width();
-      fbH = wasm.fb_height();
-
-      canvas.width = fbW;
-      canvas.height = fbH;
-      imageData = ctx.createImageData(fbW, fbH);
-      flushFrame();
-      canvas.focus();
-
-      let blinkState = true;
-      setInterval(() => {
-        blinkState = !blinkState;
-        wasm.set_blink(blinkState ? 1 : 0);
-        flushFrame();
-      }, 530);
-
-      document.querySelectorAll(".toolbar button[data-cmd]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          if (topTimer !== null) {
-            clearInterval(topTimer);
-            topTimer = null;
-            writeTx("\x1b[?25h\x1b[?1049l");
-          }
-          lineBuf = "";
-          handleCommand(btn.dataset.cmd);
-          flushFrame();
-          canvas.focus();
-        });
-      });
-
-      document.getElementById("size-select").addEventListener("change", (e) => {
-        const [c, r] = e.target.value.split("x").map(Number);
-        handleCommand(`resize ${c} ${r}`);
-        flushFrame();
-        canvas.focus();
-      });
-
-      document.getElementById("scrollback-select").addEventListener("change", (e) => {
-        wasm.set_scrollback_limit(Number(e.target.value));
-        flushFrame();
-        canvas.focus();
-      });
-
-      canvas.addEventListener("wheel", (e) => {
-        e.preventDefault();
-        const lines = e.deltaY < 0 ? 3 : -3;
-        wasm.scroll_view(lines);
-        flushFrame();
-      }, { passive: false });
-
-      let selStart = null;
-      let selEnd = null;
-      let isDragging = false;
-
-      function canvasToCell(e) {
-        const rect = canvas.getBoundingClientRect();
-        const x = Math.max(0, Math.min(rect.width - 1, e.clientX - rect.left));
-        const y = Math.max(0, Math.min(rect.height - 1, e.clientY - rect.top));
-        const col = Math.floor((x / rect.width) * (fbW / 12));
-        const row = Math.floor((y / rect.height) * (fbH / 16));
-        return { col, row };
+    window.addEventListener("keydown", (e) => {
+      if (topTimer !== null && (e.key === "q" || e.key === "Q" || (e.ctrlKey && e.key === "c"))) {
+        clearInterval(topTimer);
+        topTimer = null;
+        term.write("\x1b[?25h\x1b[?1049l\r\n\x1b[1;32mlterm\x1b[0m:\x1b[1;34m~\x1b[0m$ ");
+        term.flushFrame();
       }
+    }, true);
 
-      canvas.addEventListener("mousedown", (e) => {
-        const { col, row } = canvasToCell(e);
-        if (wasm.is_mouse_reporting()) {
-          wasm.mouse_event(e.button, col, row, 1);
-          drainRx();
-          return;
-        }
-        selStart = { col, row };
-        selEnd = { col, row };
-        isDragging = true;
-      });
-
-      window.addEventListener("mousemove", (e) => {
-        if (!isDragging) return;
-        selEnd = canvasToCell(e);
-        flushFrame();
-        if (selStart && selEnd) {
-          const [sr, sc, er, ec] =
-            selStart.row < selEnd.row || (selStart.row === selEnd.row && selStart.col <= selEnd.col)
-              ? [selStart.row, selStart.col, selEnd.row, selEnd.col]
-              : [selEnd.row, selEnd.col, selStart.row, selStart.col];
-          const cols = fbW / 12;
-          ctx.fillStyle = "rgba(120, 180, 245, 0.28)";
-          for (let r = sr; r <= er; r++) {
-            const c0 = r === sr ? sc : 0;
-            const c1 = r === er ? ec : cols - 1;
-            ctx.fillRect(c0 * 12, r * 16, (c1 - c0 + 1) * 12, 16);
-          }
-        }
-      });
-
-      window.addEventListener("mouseup", (e) => {
-        if (wasm.is_mouse_reporting()) {
-          const { col, row } = canvasToCell(e);
-          wasm.mouse_event(e.button, col, row, 0);
-          drainRx();
-          return;
-        }
-        if (!isDragging) return;
-        isDragging = false;
-        if (selStart && selEnd && (selStart.col !== selEnd.col || selStart.row !== selEnd.row)) {
-          const outLen = wasm.copy_range(
-            selStart.col,
-            selStart.row,
-            selEnd.col,
-            selEnd.row,
-            scratchPtr,
-            4096
-          );
-          if (outLen > 0) {
-            const bytes = new Uint8Array(mem.buffer, scratchPtr, outLen);
-            const text = new TextDecoder().decode(bytes);
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(text).catch(() => {});
-            }
-          }
-        }
-      });
-
-      window.addEventListener("paste", (e) => {
-        const text = (e.clipboardData || window.clipboardData).getData("text");
-        if (!text) return;
-        e.preventDefault();
-        const bytes = new TextEncoder().encode(text.slice(0, 200));
-        new Uint8Array(mem.buffer, scratchPtr, bytes.length).set(bytes);
-        wasm.paste_bytes(scratchPtr, bytes.length);
-        drainRx();
-      });
-
-      window.addEventListener("keydown", (e) => {
-        if (e.metaKey || e.altKey) return;
-        e.preventDefault();
-
-        if (e.shiftKey && e.key === "PageUp") {
-          wasm.scroll_view(12);
-          flushFrame();
-          return;
-        }
-        if (e.shiftKey && e.key === "PageDown") {
-          wasm.scroll_view(-12);
-          flushFrame();
-          return;
-        }
-        if (e.shiftKey && e.key === "ArrowUp") {
-          wasm.scroll_view(1);
-          flushFrame();
-          return;
-        }
-        if (e.shiftKey && e.key === "ArrowDown") {
-          wasm.scroll_view(-1);
-          flushFrame();
-          return;
-        }
-
-        wasm.scroll_to_bottom();
-
+    document.querySelectorAll(".toolbar button[data-cmd]").forEach((btn) => {
+      btn.addEventListener("click", () => {
         if (topTimer !== null) {
-          if (e.key === "q" || e.key === "Q" || (e.ctrlKey && e.key === "c")) {
-            clearInterval(topTimer);
-            topTimer = null;
-            writeTx("\x1b[?25h\x1b[?1049l\r\n\x1b[1;32mlterm\x1b[0m:\x1b[1;34m~\x1b[0m$ ");
-            flushFrame();
-          }
-          return;
+          clearInterval(topTimer);
+          topTimer = null;
+          term.write("\x1b[?25h\x1b[?1049l");
         }
-
-        if (e.key === "Enter") {
-          const cmd = lineBuf;
-          lineBuf = "";
-          handleCommand(cmd);
-        } else if (e.key === "Backspace") {
-          if (lineBuf.length > 0) {
-            lineBuf = lineBuf.slice(0, -1);
-            writeTx("\x08 \x08");
-          }
-        } else if (e.key.length === 1 && !e.ctrlKey) {
-          lineBuf += e.key;
-          writeTx(e.key);
-        }
-        flushFrame();
+        term.lineBuf = "";
+        handleCommand(btn.dataset.cmd);
+        term.flushFrame();
+        canvas.focus();
       });
-    }
+    });
 
-    main();
+    document.getElementById("size-select").addEventListener("change", (e) => {
+      const [c, r] = e.target.value.split("x").map(Number);
+      handleCommand(`resize ${c} ${r}`);
+      term.flushFrame();
+      canvas.focus();
+    });
+
+    document.getElementById("scrollback-select").addEventListener("change", (e) => {
+      term.setScrollbackLimit(Number(e.target.value));
+      canvas.focus();
+    });
+
+    term.init();
   </script>
 </body>
 </html>

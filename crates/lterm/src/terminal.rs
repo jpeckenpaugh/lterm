@@ -104,6 +104,7 @@ pub struct Terminal<const COLS: usize, const ROWS: usize, const SCROLLBACK: usiz
     dirty_rows: u64,
     prev_cursor: (usize, usize),
     bel_count: u32,
+    selection: Option<(usize, usize, usize, usize)>,
 
     parser: Parser,
     rx: RingBuffer<RX_CAP>,
@@ -137,6 +138,7 @@ impl<const COLS: usize, const ROWS: usize, const SCROLLBACK: usize> Terminal<COL
             dirty_rows: u64::MAX,
             prev_cursor: (0, 0),
             bel_count: 0,
+            selection: None,
             parser: Parser::new(),
             rx: RingBuffer::new(),
         }
@@ -187,10 +189,96 @@ impl<const COLS: usize, const ROWS: usize, const SCROLLBACK: usize> Terminal<COL
 
     /// Resize the active terminal viewport, clamped to `1..=COLS` and `1..=ROWS`.
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.cols = cols.clamp(1, COLS);
-        self.rows = rows.clamp(1, ROWS);
-        self.cursor.col = self.cursor.col.min(self.cols - 1);
-        self.cursor.row = self.cursor.row.min(self.rows - 1);
+        let old_cols = self.cols;
+        let old_rows = self.rows;
+        let new_cols = cols.clamp(1, COLS);
+        let new_rows = rows.clamp(1, ROWS);
+
+        if new_cols != old_cols {
+            let mut last_active_row = 0usize;
+            for r in 0..old_rows {
+                if self.primary[r][..old_cols]
+                    .iter()
+                    .any(|c| c.ch != b' ' as u32 && c.ch != 0)
+                {
+                    last_active_row = r;
+                }
+            }
+            last_active_row = last_active_row.max(self.cursor.row.min(old_rows.saturating_sub(1)));
+
+            let mut new_primary = [[Cell::BLANK; COLS]; ROWS];
+            let mut out_row = 0usize;
+            let mut new_cursor_row = 0usize;
+            let mut new_cursor_col = 0usize;
+
+            for r in 0..=last_active_row {
+                let mut last_non_blank = 0usize;
+                for c in 0..old_cols {
+                    if self.primary[r][c].ch != b' ' as u32 && self.primary[r][c].ch != 0 {
+                        last_non_blank = c + 1;
+                    }
+                }
+
+                if last_non_blank == 0 {
+                    if out_row >= new_rows {
+                        if self.sb_limit > 0 {
+                            self.scrollback[self.sb_head] = new_primary[0];
+                            self.sb_head = (self.sb_head + 1) % SCROLLBACK;
+                            self.sb_len = (self.sb_len + 1).min(self.sb_limit);
+                        }
+                        for sr in 0..new_rows - 1 {
+                            new_primary[sr] = new_primary[sr + 1];
+                        }
+                        new_primary[new_rows - 1] = [Cell::BLANK; COLS];
+                        out_row = new_rows - 1;
+                    }
+                    if r == self.cursor.row {
+                        new_cursor_row = out_row;
+                        new_cursor_col = self.cursor.col.min(new_cols - 1);
+                    }
+                    out_row += 1;
+                } else {
+                    let mut start = 0usize;
+                    while start < last_non_blank {
+                        let end = (start + new_cols).min(last_non_blank);
+                        if out_row >= new_rows {
+                            if self.sb_limit > 0 {
+                                self.scrollback[self.sb_head] = new_primary[0];
+                                self.sb_head = (self.sb_head + 1) % SCROLLBACK;
+                                self.sb_len = (self.sb_len + 1).min(self.sb_limit);
+                            }
+                            for sr in 0..new_rows - 1 {
+                                new_primary[sr] = new_primary[sr + 1];
+                            }
+                            new_primary[new_rows - 1] = [Cell::BLANK; COLS];
+                            out_row = new_rows - 1;
+                        }
+                        let len = end - start;
+                        new_primary[out_row][..len]
+                            .copy_from_slice(&self.primary[r][start..end]);
+                        if r == self.cursor.row
+                            && self.cursor.col >= start
+                            && (self.cursor.col < end || end == last_non_blank)
+                        {
+                            new_cursor_row = out_row;
+                            new_cursor_col = (self.cursor.col - start).min(new_cols - 1);
+                        }
+                        out_row += 1;
+                        start = end;
+                    }
+                }
+            }
+
+            self.primary = new_primary;
+            self.cursor.row = new_cursor_row.min(new_rows - 1);
+            self.cursor.col = new_cursor_col.min(new_cols - 1);
+        } else {
+            self.cursor.col = self.cursor.col.min(new_cols - 1);
+            self.cursor.row = self.cursor.row.min(new_rows - 1);
+        }
+
+        self.cols = new_cols;
+        self.rows = new_rows;
         self.scroll_top = self.scroll_top.min(self.rows - 1);
         self.scroll_bottom = self.rows - 1;
         self.pending_wrap = false;
@@ -254,6 +342,43 @@ impl<const COLS: usize, const ROWS: usize, const SCROLLBACK: usize> Terminal<COL
         if self.view_offset != 0 {
             self.view_offset = 0;
             self.mark_all_dirty();
+        }
+    }
+
+    /// Set the active visual selection range (normalized automatically) and redraw.
+    pub fn set_selection(&mut self, c0: usize, r0: usize, c1: usize, r1: usize) {
+        let (sc, sr, ec, er) = if r0 < r1 || (r0 == r1 && c0 <= c1) {
+            (c0, r0, c1, r1)
+        } else {
+            (c1, r1, c0, r0)
+        };
+        self.selection = Some((sc, sr, ec, er));
+        self.mark_all_dirty();
+    }
+
+    /// Clear the active visual selection and redraw.
+    pub fn clear_selection(&mut self) {
+        if self.selection.take().is_some() {
+            self.mark_all_dirty();
+        }
+    }
+
+    #[inline]
+    fn is_selected(&self, col: usize, row: usize) -> bool {
+        let Some((sc, sr, ec, er)) = self.selection else {
+            return false;
+        };
+        if row < sr || row > er {
+            return false;
+        }
+        if sr == er {
+            col >= sc && col <= ec
+        } else if row == sr {
+            col >= sc
+        } else if row == er {
+            col <= ec
+        } else {
+            true
         }
     }
 
@@ -697,7 +822,9 @@ impl<const COLS: usize, const ROWS: usize, const SCROLLBACK: usize> Terminal<COL
                     && row == self.cursor.row
                     && col == self.cursor.col;
 
-                let inv = ((cell.attrs & ATTR_INVERSE) != 0) ^ is_cursor;
+                let inv = ((cell.attrs & ATTR_INVERSE) != 0)
+                    ^ is_cursor
+                    ^ self.is_selected(col, row);
                 let (fg_color, bg_color) = if inv {
                     (cell.bg, cell.fg)
                 } else {
@@ -705,23 +832,37 @@ impl<const COLS: usize, const ROWS: usize, const SCROLLBACK: usize> Terminal<COL
                 };
                 let blink_hidden = (cell.attrs & ATTR_BLINK) != 0 && !self.blink_on;
 
-                let glyph = if blink_hidden {
-                    [0u8; 7]
+                let (glyph, dy) = if blink_hidden {
+                    ([0u8; 7], 0usize)
                 } else if let Some(tg) = lookup_fiveseven(cell.ch) {
-                    tg.rows
+                    (tg.rows, tg.dy as usize)
                 } else {
-                    [0u8; 7]
+                    ([0u8; 7], 0usize)
                 };
                 let underline = (cell.attrs & ATTR_UNDERLINE) != 0;
                 let strike = (cell.attrs & ATTR_STRIKE) != 0;
+                let italic = (cell.attrs & ATTR_ITALIC) != 0;
 
                 let x0 = col * cell_w;
 
                 for gy in 0..line_h {
-                    let row_bits = if gy < glyph_h { glyph[gy] } else { 0 };
+                    let row_bits = if gy >= dy && gy < dy + glyph_h {
+                        glyph[gy - dy]
+                    } else {
+                        0
+                    };
                     for gx in 0..advance {
-                        let mut lit = if gx < glyph_w && gy < glyph_h {
-                            (row_bits & (1 << (glyph_w - 1 - gx))) != 0
+                        let src_gx = if italic && gy < line_h / 2 {
+                            if gx > 0 { Some(gx - 1) } else { None }
+                        } else {
+                            Some(gx)
+                        };
+                        let mut lit = if let Some(sgx) = src_gx {
+                            if sgx < glyph_w && gy >= dy && gy < dy + glyph_h {
+                                (row_bits & (1 << (glyph_w - 1 - sgx))) != 0
+                            } else {
+                                false
+                            }
                         } else {
                             false
                         };
@@ -1115,5 +1256,23 @@ impl<const COLS: usize, const ROWS: usize, const SCROLLBACK: usize> SerialConsol
 
     fn rx_pop(&mut self) -> Option<u8> {
         self.rx_pop()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resize_reflows_long_lines() {
+        let mut term: Terminal<10, 4, 8> = Terminal::new();
+        for b in b"abcdefgh" {
+            term.tx_push(*b);
+        }
+        term.resize(4, 4);
+        assert_eq!(term.primary[0][0].ch, b'a' as u32);
+        assert_eq!(term.primary[0][3].ch, b'd' as u32);
+        assert_eq!(term.primary[1][0].ch, b'e' as u32);
+        assert_eq!(term.primary[1][3].ch, b'h' as u32);
     }
 }
