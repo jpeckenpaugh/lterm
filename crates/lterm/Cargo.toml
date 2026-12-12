@@ -1,0 +1,8 @@
+[package]
+name = "lterm"
+version = "0.1.0"
+edition = "2021"
+description = "Lodolite Terminal (lterm) — #![no_std] VT100/ANSI serial console and rgba8888 framebuffer rasterizer"
+
+[dependencies]
+ldlt-fiveseven = "0.1"

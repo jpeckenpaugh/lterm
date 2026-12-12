@@ -1,0 +1,11 @@
+[package]
+name = "lterm-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "WebAssembly demo host for Lodolite Terminal (lterm)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lterm = { path = "../lterm" }
