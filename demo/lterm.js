@@ -284,6 +284,16 @@ export class Lterm {
 
     window.addEventListener("keydown", (e) => {
       if (e.metaKey || e.altKey) return;
+      // Leave keys alone for focused page controls and INDEX overlays.
+      const active = document.activeElement;
+      if (
+        active &&
+        active !== this.canvas &&
+        active !== document.body &&
+        active !== document.documentElement
+      ) {
+        return;
+      }
       e.preventDefault();
       this.wasm.clear_selection();
 
